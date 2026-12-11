@@ -16,6 +16,10 @@ import java.util.stream.Collectors;
  * <p>这些实体不会出现在 {@code TableInfoHelper} 的注册表中，因而不参与校验，
  * 只记录以便使用者排查。刻意不调用 {@code TableInfoHelper.initTableInfo} 去补齐 ——
  * 那会写入 MP 的进程级全局缓存，在多数据源下污染其他数据源的视图。
+ *
+ * <p>局限：{@code @TableName} 的 value 留空（例如只写 {@code autoResultMap = true}）时，
+ * MP 按类名推导表名，而注解本身只给出空串。此类实体一律视为「可能已注册」而跳过，
+ * 不做 mapper-less 上报 —— 代价是漏报，收益是不产生误报。
  */
 public class EntityScanner {
 
@@ -62,8 +66,14 @@ public class EntityScanner {
                     continue;
                 }
                 TableKey key = TableKey.parse(annotation.value());
-                String table = key.table() == null ? null : key.table().toLowerCase();
-                if (table == null || registeredTables.contains(table) || excluded.contains(table)) {
+                String table = key.table() == null ? null : key.table().trim().toLowerCase();
+                if (table == null || table.isEmpty()) {
+                    // 注解 value 留空时 MP 会按类名推导表名（实测 AutoResultMapDefault → auto_result_map_default），
+                    // 该推导还受全局 tablePrefix / tableUnderline 配置影响，不写 MP 全局缓存就无法复现。
+                    // 既然无法判定，就按「已注册」处理而跳过：宁可漏报，也不能把已注册实体误报成 mapper-less。
+                    continue;
+                }
+                if (registeredTables.contains(table) || excluded.contains(table)) {
                     continue;
                 }
                 result.add(className);

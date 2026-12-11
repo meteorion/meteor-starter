@@ -1,6 +1,7 @@
 package io.github.meteor.mpschema.metadata;
 
 import com.baomidou.mybatisplus.core.metadata.TableInfo;
+import io.github.meteor.mpschema.fixtures.TableInfoFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 

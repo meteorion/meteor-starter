@@ -2,11 +2,14 @@ package io.github.meteor.mpschema.metadata;
 
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.core.metadata.TableInfo;
+import io.github.meteor.mpschema.fixtures.TableInfoFixtures;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class EntityScannerTest {
 
@@ -26,6 +29,11 @@ class EntityScannerTest {
     static class ExcludedToo {
     }
 
+    /** value 留空、只写 autoResultMap：MP 会从类名推导表名，而注解 value 是空串。 */
+    @TableName(autoResultMap = true)
+    static class AutoResultMapDefault {
+    }
+
     private static final String PKG = EntityScannerTest.class.getPackageName();
 
     @Test
@@ -35,9 +43,10 @@ class EntityScannerTest {
 
         List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
 
+        // 全量断言：本包内带 @TableName 的夹具只有下面这几个，
+        // 扫描器漏掉任何一个都会失败（原先用 contains 会放过漏扫）。
         assertThat(mapperLess)
-                .contains(Ghost.class.getName(), Excluded.class.getName(), ExcludedToo.class.getName())
-                .doesNotContain(Registered.class.getName());
+                .containsExactly(Excluded.class.getName(), ExcludedToo.class.getName(), Ghost.class.getName());
     }
 
     @Test
@@ -47,9 +56,47 @@ class EntityScannerTest {
 
         List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
 
+        assertThat(mapperLess).containsExactly(Ghost.class.getName());
+    }
+
+    @Test
+    void exclusionIsCaseInsensitive() {
+        TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
+        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of("T_EXCLUDED"));
+
+        List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
+
+        assertThat(mapperLess).containsExactly(Ghost.class.getName());
+    }
+
+    @Test
+    void registeredTableNameIsMatchedCaseInsensitively() {
+        // 注册表里的表名可能带 schema 前缀、大小写也可能与注解不同；比对时归一化
+        TableInfo registered = mock(TableInfo.class);
+        when(registered.getTableName()).thenReturn("T_REGISTERED");
+
+        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of());
+
+        List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
+
         assertThat(mapperLess)
-                .contains(Ghost.class.getName())
-                .doesNotContain(Excluded.class.getName(), ExcludedToo.class.getName());
+                .containsExactly(Excluded.class.getName(), ExcludedToo.class.getName(), Ghost.class.getName());
+    }
+
+    @Test
+    void blankTableNameValueIsNotReportedEvenWhenRegistered() {
+        // 回归：@TableName(autoResultMap = true) 的 value 是空串，而 MP 按类名推导出表名。
+        // 若扫描器拿空串去比对，就会把「已注册实体」误报成 mapper-less。
+        TableInfo autoResultMap = TableInfoFixtures.tableInfo(AutoResultMapDefault.class);
+        assertThat(autoResultMap.getTableName()).isEqualTo("auto_result_map_default");
+        TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
+
+        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of());
+
+        List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered, autoResultMap));
+
+        assertThat(mapperLess)
+                .containsExactly(Excluded.class.getName(), ExcludedToo.class.getName(), Ghost.class.getName());
     }
 
     @Test
@@ -67,16 +114,5 @@ class EntityScannerTest {
         List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
 
         assertThat(mapperLess).isSorted();
-    }
-
-    @Test
-    void registeredTableNameIsMatchedCaseInsensitively() {
-        // 注册表里的表名可能带 schema 前缀；比对时去除
-        TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
-        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of("T_EXCLUDED"));
-
-        List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
-
-        assertThat(mapperLess).doesNotContain(Excluded.class.getName());
     }
 }

@@ -1,4 +1,4 @@
-package io.github.meteor.mpschema.metadata;
+package io.github.meteor.mpschema.fixtures;
 
 import com.baomidou.mybatisplus.core.metadata.TableInfo;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -12,7 +12,13 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 用内存 Configuration + 代理 DataSource 构造真实 TableInfo，无需数据库。 */
+/**
+ * 用内存 Configuration + 代理 DataSource 构造真实 TableInfo，无需数据库。
+ *
+ * <p>刻意放在 {@code metadata} 之外：{@code EntityScannerTest} 会扫描整个
+ * {@code metadata} 测试包来验证「未注册实体」的识别，本类的探针实体若混在同一包内，
+ * 会让断言在「扫描器漏掉目标类」时仍然通过。
+ */
 public final class TableInfoFixtures {
 
     /**
