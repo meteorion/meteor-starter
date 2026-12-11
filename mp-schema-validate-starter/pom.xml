@@ -63,6 +63,17 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-autoconfigure</artifactId>
         </dependency>
+
+        <!--
+          预警与编排只做旁路日志，用 SLF4J 门面。任何 Spring Boot 宿主都自带
+          （spring-boot-starter → logback + slf4j-api），故声明为 optional 不向下传递。
+          实施计划漏写这条依赖，Task 14 编译时才暴露（原计划代码直接 import org.slf4j）。
+        -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-configuration-processor</artifactId>
