@@ -33,7 +33,8 @@
 | `ClassPathScanningCandidateComponentProvider` 能扫到**内部静态类**上标注的 `@TableName` | 探针：扫默认包找到 8 个内部类 | `EntityScannerTest` 用测试类内部静态类作夹具可行，不必建独立文件 |
 | 空字段实体（只有一个 `@TableName`、无任何字段）`initTableInfo` 不抛异常，`getKeyColumn()` 返回 `null` | 探针 | 无需为空实体特判 |
 | **`spring-boot-dependencies` BOM 只带 `dependencyManagement`，不带 `pluginManagement`** | 解 jar 看 pom：BOM 里有 `pluginManagement` 块但仅含第三方插件（flyway / jooq / kotlin 等），**不含** maven-compiler-plugin 的有效落点 | 无 parent 的 pom 必须自己写 `pluginManagement`。否则 Maven 3.8.1 用内置 compiler-plugin 3.1，不认识 `maven.compiler.release`，报「不支持源选项 5」（已实测复现并验证修复） |
-| **BOM 不提供 `spring-boot-maven-plugin` 的 `repackage` 执行绑定** | 实测：无 parent 的 demo pom 只声明插件、不写 `executions` 时，产物是 2.2KB 普通 jar，`BOOT-INF` 计数为 0 | demo pom 必须显式声明 `<executions><execution><goals><goal>repackage</goal>` |
+| **BOM 不提供 `spring-boot-maven-plugin` 的 `repackage` 执行绑定** | 实测：无 parent 的 pom 只声明插件、不写 `executions` 时，产物是 2.2KB 普通 jar，`BOOT-INF` 计数为 0 | demo pom 最终必须显式声明 `<executions><execution><goals><goal>repackage</goal>` —— 但**要等 Task 19 有了 main class 再加**，见下一条 |
+| **`repackage` 没有 main class 时会直接构建失败** | 实测：demo 骨架加 `repackage` 执行后 `mvn package` 报 `Unable to find main class`，BUILD FAILURE | 因此 Task 0 的 demo pom **不声明** spring-boot-maven-plugin；Task 19 建好 `DemoApplication` 后再加。刻意不用 `<skip>true</skip>` 占位（那是隐性债） |
 
 ---
 
@@ -401,31 +402,16 @@ meteor-stater/                                     ← 工程根（git 仓库根
                     <version>3.1.4</version>
                 </plugin>
                 <!--
-                  BOM 提供 spring-boot-maven-plugin 的版本，但【不会】自动绑定 repackage goal
-                  ——那是 spring-boot-starter-parent 独有的 pluginManagement 配置。
-                  已实测：不写 executions 时产物是普通 jar（无 BOOT-INF），不能 java -jar 运行。
-                  故这里必须显式声明 repackage 执行。
+                  刻意【不】在此声明 spring-boot-maven-plugin。
+                  repackage 需要 main class，而本任务（骨架）按约定不写任何 Java 类
+                  （只有 package-info.java），实测会直接构建失败：
+                    [ERROR] ...repackage (default) on project ...: Unable to find main class
+                  Task 19 建立 DemoApplication 之后，再把该插件连同 repackage 执行加进来
+                  （加进来之后 Task 19 Step 8 的 BOOT-INF 校验才有意义）。
+                  这里刻意不用 <skip>true</skip> 占位 —— 那会留下「记得改回来」的隐性债。
                 -->
-                <plugin>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-maven-plugin</artifactId>
-                    <version>${spring-boot.version}</version>
-                    <executions>
-                        <execution>
-                            <goals>
-                                <goal>repackage</goal>
-                            </goals>
-                        </execution>
-                    </executions>
-                </plugin>
             </plugins>
         </pluginManagement>
-        <plugins>
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-            </plugin>
-        </plugins>
     </build>
 </project>
 ```
@@ -5264,6 +5250,7 @@ git commit -m "test: 真 MySQL 读取 + 数据源归属链路实证"
 - Create: `mp-schema-validate-demo/src/main/resources/schema.sql`
 - Create: `mp-schema-validate-demo/src/main/resources/schema-pass.sql`
 - Create: `mp-schema-validate-demo/src/main/resources/demo-README.md`
+- Modify: `mp-schema-validate-demo/pom.xml` （Step 8 加回 `spring-boot-maven-plugin` + `repackage`）
 
 - [ ] **Step 1: 写 demo 主类**
 
@@ -5665,7 +5652,68 @@ mvn -pl mp-schema-validate-demo spring-boot:run \
 ```
 ```
 
-- [ ] **Step 8: 验证 demo 可构建且产出可执行 jar**
+- [ ] **Step 8: 加回 spring-boot-maven-plugin 并验证产出可执行 fat jar**
+
+Task 0 刻意没在 demo pom 里声明 `spring-boot-maven-plugin`（那时还没 main class，`repackage` 会失败）。现在 `DemoApplication` 已存在，把插件加进 demo pom 的 `<build>`：
+
+```xml
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.14.1</version>
+                    <configuration>
+                        <release>${java.version}</release>
+                        <parameters>true</parameters>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>3.1.4</version>
+                </plugin>
+                <!--
+                  BOM 提供 spring-boot-maven-plugin 的版本，但【不会】自动绑定 repackage goal
+                  ——那是 spring-boot-starter-parent 独有的 pluginManagement 配置。
+                  实测：不写 executions 时产物是普通 jar（无 BOOT-INF），不能 java -jar 运行。
+                -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <version>${spring-boot.version}</version>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>repackage</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+```
+
+然后验证：
 
 Run: `mvn -q -DskipTests package`
 
@@ -5675,7 +5723,7 @@ Expected: BUILD SUCCESS。且 demo 的产物是**可执行 fat jar**：
 unzip -l mp-schema-validate-demo/target/mp-schema-validate-demo-1.0.0-SNAPSHOT.jar | grep -c BOOT-INF
 ```
 
-Expected: 计数 > 0（说明 `repackage` 已执行）。若为 0，检查 demo pom 的 `spring-boot-maven-plugin` 是否漏了 `<executions>`。
+Expected: 计数 > 0（说明 `repackage` 已执行）。若为 0，检查 `<executions>` 是否漏了。
 
 - [ ] **Step 9: Commit**
 
