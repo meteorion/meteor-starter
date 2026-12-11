@@ -34,18 +34,28 @@
 meteor-stater/                                     ← 工程根（当前工作目录）
 ├── pom.xml                                        packaging=pom
 │                                                  groupId=io.github.meteor
-│                                                  artifactId=mp-schema-validate-parent
+│                                                  artifactId=mp-schema-validate-build
+│                                                  纯聚合器：只列 <modules>
 ├── mp-schema-validate-starter/                    ← starter jar 模块（已按正确拼写重命名）
 │   ├── pom.xml                                    artifactId=mp-schema-validate-starter
 │   ├── src/main/java/io/github/meteor/mpschema/...
 │   └── src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ├── mp-schema-validate-demo/                       ← demo app，不随 starter 发布
 │   ├── pom.xml
-│   └── src/main/java/... + resources/application.yml + schema.sql
+│   └── src/main/java/... + resources/{application*.yml,schema*.sql}
 └── docs/superpowers/specs/                        ← 本设计文档
 ```
 
 工程根沿用现有目录名 `meteor-stater`（不折腾父目录），starter 模块目录名与 artifactId 同名（Maven 多模块惯例）。使用者引入的坐标是 `io.github.meteor:mp-schema-validate-starter`。
+
+**构建形状：两个子模块都不声明 `<parent>`**（2026-12-12 定）。目标是 starter 目录能被**整体复制到任意项目里独立构建**。因此：
+
+- 各自用 `<dependencyManagement>` 以 `import` scope 引入 `spring-boot-dependencies` BOM 管理依赖版本
+- 各自在 `<pluginManagement>` 里显式锁插件版本 —— BOM 的 `import` scope **只带入 `dependencyManagement`，不带入 `pluginManagement`**，不锁的话 Maven 会用内置的老版本 compiler-plugin，不认识 `maven.compiler.release`
+- 根 pom 只作聚合器，不被任何子模块引用
+- demo 需要显式声明 `spring-boot-maven-plugin` 的 `repackage` 执行，否则产物是普通 jar 而非可执行 fat jar
+
+代价是两个模块各自重复少量版本属性；换来的是拷贝即可用。
 
 Demo 单独成模块，避免 demo 的依赖和资源污染 starter jar。
 

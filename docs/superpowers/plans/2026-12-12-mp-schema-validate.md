@@ -32,6 +32,8 @@
 | MP 对未标 `@TableName` 的类按下划线策略推导表名：`Normal` → `normal`，`MyEntityName` → `my_entity_name` | 探针 | 测试断言以实测表名为准，不假设 `t_` 前缀 |
 | `ClassPathScanningCandidateComponentProvider` 能扫到**内部静态类**上标注的 `@TableName` | 探针：扫默认包找到 8 个内部类 | `EntityScannerTest` 用测试类内部静态类作夹具可行，不必建独立文件 |
 | 空字段实体（只有一个 `@TableName`、无任何字段）`initTableInfo` 不抛异常，`getKeyColumn()` 返回 `null` | 探针 | 无需为空实体特判 |
+| **`spring-boot-dependencies` BOM 只带 `dependencyManagement`，不带 `pluginManagement`** | 解 jar 看 pom：BOM 里有 `pluginManagement` 块但仅含第三方插件（flyway / jooq / kotlin 等），**不含** maven-compiler-plugin 的有效落点 | 无 parent 的 pom 必须自己写 `pluginManagement`。否则 Maven 3.8.1 用内置 compiler-plugin 3.1，不认识 `maven.compiler.release`，报「不支持源选项 5」（已实测复现并验证修复） |
+| **BOM 不提供 `spring-boot-maven-plugin` 的 `repackage` 执行绑定** | 实测：无 parent 的 demo pom 只声明插件、不写 `executions` 时，产物是 2.2KB 普通 jar，`BOOT-INF` 计数为 0 | demo pom 必须显式声明 `<executions><execution><goals><goal>repackage</goal>` |
 
 ---
 
@@ -39,8 +41,9 @@
 
 ```
 meteor-stater/                                     ← 工程根（git 仓库根）
-├── pom.xml                                        packaging=pom, artifactId=mp-schema-validate-parent
-├── mp-schema-validate-starter/                    ← starter jar
+├── pom.xml                                        packaging=pom, artifactId=mp-schema-validate-build
+│                                                  纯聚合器：只列 <modules>，无 parent、无 dependencyManagement
+├── mp-schema-validate-starter/                    ← starter jar（无 <parent>，可整目录拷走）
 │   ├── pom.xml
 │   └── src/
 │       ├── main/java/io/github/meteor/mpschema/
@@ -54,6 +57,7 @@ meteor-stater/                                     ← 工程根（git 仓库根
 │       │   ├── metadata/SchemaMetadataSource.java
 │       │   ├── metadata/SingleDataSourceMetadataSource.java
 │       │   ├── metadata/EntityScanner.java
+│       │   ├── metadata/BasePackageResolver.java
 │       │   ├── metadata/ExpectedColumn.java
 │       │   ├── metadata/ExpectedTable.java
 │       │   ├── metadata/ExpectedSchema.java
@@ -75,13 +79,15 @@ meteor-stater/                                     ← 工程根（git 仓库根
 │       │   └── alert/WeComAlertSender.java
 │       ├── main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 │       └── test/java/io/github/meteor/mpschema/...
-├── mp-schema-validate-demo/                       ← demo（不随 starter 发布）
+├── mp-schema-validate-demo/                       ← demo（同样无 <parent>；不随 starter 发布）
 │   ├── pom.xml
-│   └── src/main/java/... + resources/{application*.yml,schema.sql}
+│   └── src/main/java/... + resources/{application*.yml,schema*.sql,demo-README.md}
 └── docs/superpowers/
     ├── specs/2026-12-11-mp-schema-validate-design.md
     └── plans/2026-12-12-mp-schema-validate.md      ← 本文件
 ```
+
+**构建命令说明**：计划里统一用 `mvn -pl mp-schema-validate-starter ...`（在工程根执行）。也可 `cd mp-schema-validate-starter && mvn test` 直接跑 —— 正因两个子模块不继承根 pom，两种方式等价。
 
 **分包理由：** `metadata` 是「期望侧」（从 MP 元数据推导应该长什么样），`db` 是「实际侧」（从 MySQL 读到实际长什么样），`validate` 是比对逻辑，`issue` 是共享的结果模型，`alert` 是旁路输出。两侧互不依赖，只通过 `validate.SchemaSnapshot` 汇合。
 
@@ -95,7 +101,15 @@ meteor-stater/                                     ← 工程根（git 仓库根
 - Create: `mp-schema-validate-demo/pom.xml`
 - Modify: `.gitignore`
 
-- [ ] **Step 1: 创建根 pom**
+**关键约束（用户要求）**：`mp-schema-validate-starter` 必须能被**整个目录直接复制到任意项目里独立构建**。因此：
+
+- 两个子模块的 pom **都不声明 `<parent>`**，不继承本仓库的根 pom。
+- 各自用 `<dependencyManagement>` 以 `import` scope 引入 `spring-boot-dependencies` BOM。
+- 根 pom 只作聚合器（`packaging=pom` + `<modules>`），子模块不引用它。
+
+**实测得出的必要细节**：`spring-boot-dependencies` 只提供 `dependencyManagement`，**不带 `pluginManagement`**（已解 jar 确认）。所以无 parent 时必须自己写 `pluginManagement` 锁插件版本 —— 否则 Maven 3.8.1 会用内置的 compiler-plugin 3.1，它不认识 `maven.compiler.release`，构建报「不支持源选项 5」。这一条是本任务最容易踩的坑，已经踩过并验证过修复方式。
+
+- [ ] **Step 1: 创建根 pom（纯聚合器）**
 
 `pom.xml`：
 
@@ -106,34 +120,23 @@ meteor-stater/                                     ← 工程根（git 仓库根
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.7</version>
-        <relativePath/>
-    </parent>
-
     <groupId>io.github.meteor</groupId>
-    <artifactId>mp-schema-validate-parent</artifactId>
+    <artifactId>mp-schema-validate-build</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
-    <name>mp-schema-validate-parent</name>
-    <description>MyBatis-Plus 启动时 schema 校验 starter</description>
+    <name>mp-schema-validate-build</name>
+    <description>聚合器：仅为在本仓库一次构建两个模块。子模块不继承本 pom。</description>
 
     <modules>
         <module>mp-schema-validate-starter</module>
         <module>mp-schema-validate-demo</module>
     </modules>
-
-    <properties>
-        <java.version>17</java.version>
-        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <mybatis-plus.version>3.5.15</mybatis-plus.version>
-    </properties>
 </project>
 ```
 
-- [ ] **Step 2: 创建 starter pom**
+> 注意：本 pom **不设 `<parent>`，也不在 `<dependencyManagement>` 里集中管理版本**。版本各自写在子模块里 —— 代价是重复两个属性，换来的是子模块可以单独拷走。
+
+- [ ] **Step 2: 创建 starter pom（可独立构建）**
 
 `mp-schema-validate-starter/pom.xml`：
 
@@ -144,15 +147,33 @@ meteor-stater/                                     ← 工程根（git 仓库根
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <parent>
-        <groupId>io.github.meteor</groupId>
-        <artifactId>mp-schema-validate-parent</artifactId>
-        <version>1.0.0-SNAPSHOT</version>
-    </parent>
-
+    <!-- 刻意不声明 parent：本目录要能被复制到任意项目里直接构建 -->
+    <groupId>io.github.meteor</groupId>
     <artifactId>mp-schema-validate-starter</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
     <name>mp-schema-validate-starter</name>
     <description>启动时校验 MyBatis-Plus 实体映射与数据库结构一致性</description>
+
+    <properties>
+        <java.version>17</java.version>
+        <maven.compiler.release>${java.version}</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <spring-boot.version>3.5.7</spring-boot.version>
+        <mybatis-plus.version>3.5.15</mybatis-plus.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring-boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <!-- 编译期需要 MP 的 TableInfo API；宿主应用必然自带 MP，故 optional -->
@@ -201,20 +222,64 @@ meteor-stater/                                     ← 工程根（git 仓库根
             <artifactId>spring-boot-starter-jdbc</artifactId>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>com.mysql</groupId>
-            <artifactId>mysql-connector-j</artifactId>
-            <scope>test</scope>
-        </dependency>
         <!-- MetadataSourceChainIT 需要真实可用的内存库来初始化 MyBatis-Plus -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <!--
+                  BOM 的 import scope 只带入 dependencyManagement，不带入 pluginManagement，
+                  因此无 parent 时必须显式声明插件版本，否则 Maven 会用内置的老版本
+                  （Maven 3.8.1 默认 compiler-plugin 3.1，不认识 maven.compiler.release，
+                  报「不支持源选项 5」）。
+                -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.14.1</version>
+                    <configuration>
+                        <release>${java.version}</release>
+                        <parameters>true</parameters>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.5.4</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>3.1.4</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-deploy-plugin</artifactId>
+                    <version>3.1.4</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <!-- 集成测试默认跳过；mvn test -Pintegration 才跑 -->
             <plugin>
@@ -247,7 +312,7 @@ meteor-stater/                                     ← 工程根（git 仓库根
 </project>
 ```
 
-- [ ] **Step 3: 创建 demo pom（占位，Task 16 填内容）**
+- [ ] **Step 3: 创建 demo pom（同样不声明 parent）**
 
 `mp-schema-validate-demo/pom.xml`：
 
@@ -258,20 +323,39 @@ meteor-stater/                                     ← 工程根（git 仓库根
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <parent>
-        <groupId>io.github.meteor</groupId>
-        <artifactId>mp-schema-validate-parent</artifactId>
-        <version>1.0.0-SNAPSHOT</version>
-    </parent>
-
+    <!-- 刻意不声明 parent：与 starter 一样保持自包含 -->
+    <groupId>io.github.meteor</groupId>
     <artifactId>mp-schema-validate-demo</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
     <name>mp-schema-validate-demo</name>
+
+    <properties>
+        <java.version>17</java.version>
+        <maven.compiler.release>${java.version}</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <spring-boot.version>3.5.7</spring-boot.version>
+        <mybatis-plus.version>3.5.15</mybatis-plus.version>
+        <schema-validate.version>1.0.0-SNAPSHOT</schema-validate.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring-boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <dependency>
             <groupId>io.github.meteor</groupId>
             <artifactId>mp-schema-validate-starter</artifactId>
-            <version>1.0.0-SNAPSHOT</version>
+            <version>${schema-validate.version}</version>
         </dependency>
         <dependency>
             <groupId>com.baomidou</groupId>
@@ -290,6 +374,52 @@ meteor-stater/                                     ← 工程根（git 仓库根
     </dependencies>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.14.1</version>
+                    <configuration>
+                        <release>${java.version}</release>
+                        <parameters>true</parameters>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>3.1.4</version>
+                </plugin>
+                <!--
+                  BOM 提供 spring-boot-maven-plugin 的版本，但【不会】自动绑定 repackage goal
+                  ——那是 spring-boot-starter-parent 独有的 pluginManagement 配置。
+                  已实测：不写 executions 时产物是普通 jar（无 BOOT-INF），不能 java -jar 运行。
+                  故这里必须显式声明 repackage 执行。
+                -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <version>${spring-boot.version}</version>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>repackage</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
@@ -329,12 +459,29 @@ package io.github.meteor.mpschemademo;
 Run: `mvn -q -DskipTests install`
 Expected: BUILD SUCCESS，两个模块都装进本地仓库
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 7: 验证 starter 可独立构建（本任务的核心验收）**
+
+把 starter 目录复制到一个**本仓库之外**的临时位置，不带根 pom，单独构建：
+
+```bash
+rm -rf /tmp/standalone-check
+mkdir -p /tmp/standalone-check
+cp -r mp-schema-validate-starter /tmp/standalone-check/
+cd /tmp/standalone-check/mp-schema-validate-starter
+mvn -q -DskipTests package
+```
+
+Expected: BUILD SUCCESS，产出 `target/mp-schema-validate-starter-1.0.0-SNAPSHOT.jar`。
+
+若报「不支持源选项 5」→ `pluginManagement` 里 compiler-plugin 版本没生效。若报找不到 parent → 有 `<parent>` 残留。
+
+- [ ] **Step 8: Commit**
 
 ```bash
 git add pom.xml .gitignore mp-schema-validate-starter mp-schema-validate-demo
-git commit -m "build: Maven 多模块骨架（starter + demo）"
+git commit -m "build: Maven 骨架，子模块不依赖本仓库 parent，可直接拷走构建"
 ```
+
 
 ---
 
@@ -5518,10 +5665,17 @@ mvn -pl mp-schema-validate-demo spring-boot:run \
 ```
 ```
 
-- [ ] **Step 8: 验证 demo 可构建**
+- [ ] **Step 8: 验证 demo 可构建且产出可执行 jar**
 
 Run: `mvn -q -DskipTests package`
-Expected: BUILD SUCCESS
+
+Expected: BUILD SUCCESS。且 demo 的产物是**可执行 fat jar**：
+
+```bash
+unzip -l mp-schema-validate-demo/target/mp-schema-validate-demo-1.0.0-SNAPSHOT.jar | grep -c BOOT-INF
+```
+
+Expected: 计数 > 0（说明 `repackage` 已执行）。若为 0，检查 demo pom 的 `spring-boot-maven-plugin` 是否漏了 `<executions>`。
 
 - [ ] **Step 9: Commit**
 
@@ -5663,10 +5817,12 @@ git commit -m "docs: 新增 README"
 计划执行的验收条件，逐条核对：
 
 1. `mvn clean install` 成功，starter 单测全绿
-2. `mvn -pl mp-schema-validate-starter test -Dgroups=integration` 成功（`SchemaValidateFailFastIT` 4 项全绿）
-3. `MySqlSchemaReaderIT` 有真 MySQL 时通过；无则明确记录未执行
-4. Demo 三种行为均实测符合预期（预警不阻断 / 阻断启动 / 通过）
-5. README 描述与实际行为一致，无残留 TBD
+2. **starter 目录可整目录拷到本仓库外独立构建**（Task 0 Step 7）—— 用户明确要求
+3. `mvn -pl mp-schema-validate-starter test -Dgroups=integration` 成功，`SchemaValidateFailFastIT` 4 项全绿
+4. `MySqlSchemaReaderIT` 有真 MySQL 时通过；无则明确记录未执行（skip 而非 fail）
+5. `MetadataSourceChainIT` 通过（数据源归属链路实证）
+6. demo 产物是含 `BOOT-INF` 的可执行 fat jar，三种行为均实测符合预期
+7. README 描述与实际行为一致，无残留 TBD
 
 ## 已知风险与未决事项
 
@@ -5675,7 +5831,9 @@ git commit -m "docs: 新增 README"
 | 企业微信 markdown 正文的精确字节上限 | **未验证**（需真机） | 默认取保守值 2048；真机验证后调整 `max-bytes-per-message` 默认值 |
 | `@AutoConfiguration(after = MybatisPlusAutoConfiguration.class)` 在多模块宿主下是否总能排在后面 | 单测覆盖了独立上下文；未在真实多模块应用验证 | 若发现排序问题，改为在校验器 Bean 上注入 `SqlSessionFactory` 强制依赖 |
 | `EntityScanner` 对 mapper-less 实体的识别依赖 `Class.forName` | 单元测试覆盖 | 类加载失败时静默跳过（返回 null），可能漏报；如需可见，改为 warn 日志 |
+| `SchemaValidateAutoConfigurationTest` 会真实触发 `SchemaValidateRunner`，而 `TableInfoHelper` 缓存是进程级 static | 已在 Task 16 注明 | 依赖 `fail-fast=false` 使读库失败不抛异常；**不要**在这些测试里开 fail-fast，否则结果依赖执行顺序 |
 | 多数据源 | 一期不做 | 接口 `SchemaMetadataSource` 已预留；二期新增实现类即可 |
+| 两个子模块的 pom 各自重复 `spring-boot.version` / `mybatis-plus.version` 属性 | 有意的代价 | 换取「整目录拷走即可构建」。若将来并入统一 BOM 管理，可在那时收敛 |
 
 
 
