@@ -1,0 +1,8 @@
+spring:
+  sql:
+    init:
+      schema-locations: classpath:schema-pass.sql
+
+mp:
+  schema-validate:
+    fail-fast: true

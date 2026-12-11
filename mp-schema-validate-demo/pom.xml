@@ -81,7 +81,30 @@
                     <artifactId>maven-install-plugin</artifactId>
                     <version>3.1.4</version>
                 </plugin>
+                <!--
+                  BOM 提供 spring-boot-maven-plugin 的版本，但【不会】自动绑定 repackage goal
+                  ——那是 spring-boot-starter-parent 独有的 pluginManagement 配置。
+                  实测：不写 executions 时产物是普通 jar（无 BOOT-INF），不能 java -jar 运行。
+                -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <version>${spring-boot.version}</version>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>repackage</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
             </plugins>
         </pluginManagement>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
     </build>
 </project>

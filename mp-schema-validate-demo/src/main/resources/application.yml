@@ -1,0 +1,34 @@
+server:
+  port: 18080
+
+spring:
+  application:
+    name: mp-schema-validate-demo
+  datasource:
+    url: jdbc:mysql://localhost:3306/mp_schema_demo?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&allowMultiQueries=true
+    username: root
+    password: root
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      continue-on-error: true
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+mp:
+  schema-validate:
+    enabled: true
+    fail-fast: false
+    mode: loose
+    alert:
+      enabled: false
+      type: wecom
+      wecom:
+        # 留空占位；填入真实 webhook 后把 alert.enabled 改为 true 即可收到预警
+        webhook-url: ""
+        mentioned-mobile: []
+        max-bytes-per-message: 2048

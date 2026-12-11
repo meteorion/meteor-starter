@@ -1,0 +1,3 @@
+mp:
+  schema-validate:
+    fail-fast: true
