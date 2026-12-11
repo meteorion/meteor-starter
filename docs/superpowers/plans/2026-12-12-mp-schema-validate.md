@@ -108,7 +108,13 @@ meteor-stater/                                     ← 工程根（git 仓库根
 - 各自用 `<dependencyManagement>` 以 `import` scope 引入 `spring-boot-dependencies` BOM。
 - 根 pom 只作聚合器（`packaging=pom` + `<modules>`），子模块不引用它。
 
-**实测得出的必要细节**：`spring-boot-dependencies` 只提供 `dependencyManagement`，**不带 `pluginManagement`**（已解 jar 确认）。所以无 parent 时必须自己写 `pluginManagement` 锁插件版本 —— 否则 Maven 3.8.1 会用内置的 compiler-plugin 3.1，它不认识 `maven.compiler.release`，构建报「不支持源选项 5」。这一条是本任务最容易踩的坑，已经踩过并验证过修复方式。
+**实测得出的必要细节**：`spring-boot-dependencies` 只提供 `dependencyManagement`，**不带 `pluginManagement`**（已解 pom 确认）。所以无 parent 时必须自己写 `pluginManagement` 锁插件版本 —— 否则 Maven 3.8.1 会用内置的 compiler-plugin 3.1，它不认识 `maven.compiler.release`，构建报「不支持源选项 5」。这一条是本任务最容易踩的坑，已经踩过并验证过修复方式。
+
+**三个已实测的 Surefire 陷阱**（都会「BUILD SUCCESS 但没跑测试」，最难发现）：
+
+1. **默认 includes 不含 `*IT.java`**。Maven Surefire 开箱只认 `*Test.java` / `*Tests.java` / `TestCase.java`。本项目规范是集成测试一律以 `IT` 结尾，**必须显式加 `**/*IT.java` 到 includes**，否则 `mvn test -Pintegration` 会报 `Tests run: 0` 却 BUILD SUCCESS —— 集成测试被静默跳过而无人知道。连 `-Dtest=MySqlSchemaReaderIT` 也一样是 0（已实测）。
+2. **profile 里不能加 `<groups>integration</groups>`**。加了之后 `-Pintegration` 变成「只跑 integration」，普通单元测试被一并跳过（已实测：普通 `mvn test` 跑 1 个单元测试，`-Pintegration` 反而只跑 1 个集成测试）。目标是「加跑」而非「换跑」，所以 profile 只清 `<excludedGroups combine.self="override"/>`，不加 groups（已实测这样单元 + 集成一起跑）。
+3. **不要用 `*IT.java` 之外的命名约定**，也不要依赖 CLI 覆盖（`-DexcludedGroups=` 在本环境实测不可靠，`mvn test -Dgroups=integration` 也不生效）。名字里带 `IT` 的类靠第 1 条解决。
 
 - [ ] **Step 1: 创建根 pom（纯聚合器）**
 
@@ -258,6 +264,22 @@ meteor-stater/                                     ← 工程根（git 仓库根
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.5.4</version>
+                    <configuration>
+                        <!--
+                          默认 includes 是 *Test.java / *Tests.java / TestCase.java，
+                          【不含】*IT.java。而本项目规范是「集成测试一律以 IT 结尾」
+                          （SchemaValidateFailFastIT / MySqlSchemaReaderIT /
+                          MetadataSourceChainIT），若不显式加上 *IT.java，
+                          这些类根本不会被 Surefire 发现：mvn test -Pintegration 会
+                          「BUILD SUCCESS + Tests run: 0」，让人误以为集成测试通过了。
+                          已实测：不加这一条时 -Dtest=MySqlSchemaReaderIT 也报 Tests run: 0。
+                        -->
+                        <includes>
+                            <include>**/*Test.java</include>
+                            <include>**/*Tests.java</include>
+                            <include>**/*IT.java</include>
+                        </includes>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
@@ -278,6 +300,21 @@ meteor-stater/                                     ← 工程根（git 仓库根
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-deploy-plugin</artifactId>
                     <version>3.1.4</version>
+                </plugin>
+                <!--
+                  clean / failsafe 不在 package/install 生命周期里，但只要有人
+                  跑 mvn clean 或直接调 failsafe，就会落到 Maven 内置的默认版本映射。
+                  无 parent 时没人替我们管版本，故显式锁住。
+                -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-clean-plugin</artifactId>
+                    <version>3.4.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-failsafe-plugin</artifactId>
+                    <version>3.5.4</version>
                 </plugin>
             </plugins>
         </pluginManagement>
@@ -302,8 +339,13 @@ meteor-stater/                                     ← 工程根（git 仓库根
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-surefire-plugin</artifactId>
                         <configuration>
+                            <!--
+                              只清掉 excludedGroups，【不加】<groups>integration</groups>。
+                              实测：若加了 groups，-Pintegration 会变成「只跑 integration」，
+                              普通单元测试被一并跳过。目标是「加跑集成测试」，
+                              即单元 + 集成一起跑，故只清排除项。
+                            -->
                             <excludedGroups combine.self="override"/>
-                            <groups>integration</groups>
                         </configuration>
                     </plugin>
                 </plugins>
@@ -4945,7 +4987,7 @@ class SchemaValidateFailFastIT {
 
 - [ ] **Step 2: 运行测试**
 
-Run: `mvn -q -pl mp-schema-validate-starter test -Dtest=SchemaValidateFailFastIT -Dgroups=integration`
+Run: `mvn -q -pl mp-schema-validate-starter test -Pintegration -Dtest=SchemaValidateFailFastIT`
 Expected: PASS，4 个测试全绿
 
 > 若 `failFastTrueAbortsStartupWithSchemaValidateException` 失败并报告实际异常是别的类型或包装形式，**以实测结果为准调整断言**，并在该测试的注释中记录观察到的真实类型。这条测试的目的就是记录真相，不是让代码迁就断言。
@@ -5004,7 +5046,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * 真 MySQL 集成测试。默认跳过：
- * <pre>mvn -pl mp-schema-validate-starter test -Dgroups=integration</pre>
+ * <pre>mvn -pl mp-schema-validate-starter test -Pintegration</pre>
  *
  * <p>H2 不能替代：H2 的 information_schema.COLUMNS 没有 COLUMN_TYPE，
  * 且 DATA_TYPE 返回 character varying / numeric / timestamp 而非
@@ -5116,7 +5158,7 @@ class MySqlSchemaReaderIT {
 
 - [ ] **Step 2: 运行测试（需本地 MySQL）**
 
-Run: `mvn -q -pl mp-schema-validate-starter test -Dtest=MySqlSchemaReaderIT -Dgroups=integration`
+Run: `mvn -q -pl mp-schema-validate-starter test -Pintegration -Dtest=MySqlSchemaReaderIT`
 Expected: PASS，3 个测试全绿
 
 > 无 MySQL 环境时：`assumeTrue(false, ...)` 会把整类标记为 skipped（不是 failed）。在 PR 描述中写明「MySqlSchemaReaderIT 被跳过，原因：本地无 MySQL」。
@@ -5224,7 +5266,7 @@ class MetadataSourceChainIT {
 
 - [ ] **Step 4: 运行两个测试类（需本地 MySQL 与 H2）**
 
-Run: `mvn -q -pl mp-schema-validate-starter test -Dtest='MySqlSchemaReaderIT,MetadataSourceChainIT' -Dgroups=integration`
+Run: `mvn -q -pl mp-schema-validate-starter test -Pintegration -Dtest='MySqlSchemaReaderIT,MetadataSourceChainIT'`
 Expected: PASS。`MySqlSchemaReaderIT` 3 项全绿；`MetadataSourceChainIT` 1 项全绿。MySQL 不可用时前者被 `assumeTrue` 标记为 skipped。
 
 - [ ] **Step 5: Commit**
@@ -5866,7 +5908,7 @@ git commit -m "docs: 新增 README"
 
 1. `mvn clean install` 成功，starter 单测全绿
 2. **starter 目录可整目录拷到本仓库外独立构建**（Task 0 Step 7）—— 用户明确要求
-3. `mvn -pl mp-schema-validate-starter test -Dgroups=integration` 成功，`SchemaValidateFailFastIT` 4 项全绿
+3. `mvn -pl mp-schema-validate-starter test -Pintegration` 成功，`SchemaValidateFailFastIT` 4 项全绿（**必须核对 `Tests run` 不为 0** —— 见 Task 0 的 Surefire 陷阱）
 4. `MySqlSchemaReaderIT` 有真 MySQL 时通过；无则明确记录未执行（skip 而非 fail）
 5. `MetadataSourceChainIT` 通过（数据源归属链路实证）
 6. demo 产物是含 `BOOT-INF` 的可执行 fat jar，三种行为均实测符合预期
