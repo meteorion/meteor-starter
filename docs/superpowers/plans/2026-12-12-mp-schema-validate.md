@@ -41,7 +41,7 @@
 ## 文件结构
 
 ```
-meteor-stater/                                     ← 工程根（git 仓库根）
+meteor-starter/                                     ← 工程根（git 仓库根）
 ├── pom.xml                                        packaging=pom, artifactId=mp-schema-validate-build
 │                                                  纯聚合器：只列 <modules>，无 parent、无 dependencyManagement
 ├── mp-schema-validate-starter/                    ← starter jar（无 <parent>，可整目录拷走）

@@ -1,7 +1,7 @@
 # 交付进度
 
 **更新**：2026-12-12
-**分支**：`feat/mp-schema-validate-starter`（仓库根 = 工作目录 `e:\WorkSpace\GitHub\meteor-stater`）
+**分支**：`feat/mp-schema-validate-starter`（仓库根 = 工作目录 `e:\WorkSpace\GitHub\meteor-starter`）
 **状态**：已完成（Task 0～20 全部完成，计划末「完成标准」7 条逐条核对通过）
 
 ---

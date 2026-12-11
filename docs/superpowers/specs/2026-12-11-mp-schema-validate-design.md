@@ -31,7 +31,7 @@
 ## 2. 模块结构
 
 ```
-meteor-stater/                                     ← 工程根（当前工作目录）
+meteor-starter/                                     ← 工程根（当前工作目录）
 ├── pom.xml                                        packaging=pom
 │                                                  groupId=io.github.meteor
 │                                                  artifactId=mp-schema-validate-build
@@ -46,7 +46,7 @@ meteor-stater/                                     ← 工程根（当前工作�
 └── docs/superpowers/specs/                        ← 本设计文档
 ```
 
-工程根沿用现有目录名 `meteor-stater`（不折腾父目录），starter 模块目录名与 artifactId 同名（Maven 多模块惯例）。使用者引入的坐标是 `io.github.meteor:mp-schema-validate-starter`。
+工程根目录名为 `meteor-starter`（2026-12-12 修正原目录名 `meteor-stater` 的拼写错误：此前决策是「沿用现有目录名、不折腾父目录」，现按用户要求改名），starter 模块目录名与 artifactId 同名（Maven 多模块惯例）。使用者引入的坐标是 `io.github.meteor:mp-schema-validate-starter`。
 
 **构建形状：两个子模块都不声明 `<parent>`**（2026-12-12 定）。目标是 starter 目录能被**整体复制到任意项目里独立构建**。因此：
 
