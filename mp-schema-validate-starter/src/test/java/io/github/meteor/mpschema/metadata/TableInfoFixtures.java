@@ -50,13 +50,73 @@ public final class TableInfoFixtures {
     }
 
     public static MapperBuilderAssistant assistant() {
-        DataSource proxy = (DataSource) Proxy.newProxyInstance(
-                TableInfoFixtures.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (p, m, a) -> null);
+        DataSource proxy = stubDataSource();
         Configuration configuration = new Configuration(
                 new Environment("fixture", new JdbcTransactionFactory(), proxy));
         return new MapperBuilderAssistant(configuration, "fixture");
+    }
+
+    /**
+     * 一个可安全用作 Map key 的 DataSource 桩。
+     *
+     * <p>不能简单写 {@code (p, m, a) -> null}：JDK 代理会把 null 原样返回，
+     * 而 {@code hashCode()} 与 {@code equals()} 返回原始类型 int / boolean，
+     * 拆箱时立刻 NPE。而 {@code SingleDataSourceMetadataSource} 正是按
+     * DataSource 身份分组的（用它做 HashMap 的 key），所以必须让这两个方法
+     * 返回可用值，其余返回类型为原始类型的方法返回默认值。
+     */
+    public static DataSource stubDataSource() {
+        Object[] self = new Object[1];
+        DataSource proxy = (DataSource) Proxy.newProxyInstance(
+                TableInfoFixtures.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, method, args) -> {
+                    String name = method.getName();
+                    switch (name) {
+                        case "hashCode":
+                            return System.identityHashCode(self[0]);
+                        case "equals":
+                            return self[0] == args[0];
+                        case "toString":
+                            return "TableInfoFixtures-stub-datasource";
+                        default:
+                            return defaultValue(method.getReturnType());
+                    }
+                });
+        self[0] = proxy;
+        return proxy;
+    }
+
+    /** 原始类型返回默认值，其余返回 null。 */
+    private static Object defaultValue(Class<?> type) {
+        if (!type.isPrimitive()) {
+            return null;
+        }
+        if (type == boolean.class) {
+            return false;
+        }
+        if (type == void.class) {
+            return null;
+        }
+        if (type == char.class) {
+            return (char) 0;
+        }
+        if (type == long.class) {
+            return 0L;
+        }
+        if (type == float.class) {
+            return 0f;
+        }
+        if (type == double.class) {
+            return 0d;
+        }
+        if (type == byte.class) {
+            return (byte) 0;
+        }
+        if (type == short.class) {
+            return (short) 0;
+        }
+        return 0;
     }
 
     // ---- 供各测试内部类使用的探针实体 ----
