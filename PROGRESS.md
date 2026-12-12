@@ -2,7 +2,7 @@
 
 **更新**：2026-12-12
 **分支**：`feat/mp-schema-validate-starter`（仓库根 = 工作目录 `e:\WorkSpace\GitHub\meteor-starter`）
-**状态**：已完成（Task 0～20 全部完成，计划末「完成标准」7 条逐条核对通过；质量审查 6 项也已全部处理）
+**状态**：已完成（Task 0～20 全部完成，计划末「完成标准」7 条逐条核对通过；质量审查 6 项也已全部处理；MyBatis-Plus 废弃 API 告警已消除）
 
 ---
 
@@ -42,7 +42,7 @@
 | 19 | `mp-schema-validate-demo`（通过 / 预警不阻断 / 阻断三种行为实测 + fat jar） | `90f9b87` | 3 种行为人工实测 |
 | 20 | README + 全量构建收尾 | `00c22b1` | — |
 
-另有一次修正提交 `48ad5af`（修 Surefire 配置）、`936eb79`（审查遗留第 1～3 项）、`c32d55f`（进度记录到 Task 16）、`7005c46`（demo 实测发现的 schema 键缺陷，见下表）、`7830067`（审查遗留第 4～6 项，见第四节）。
+另有一次修正提交 `48ad5af`（修 Surefire 配置）、`936eb79`（审查遗留第 1～3 项）、`c32d55f`（进度记录到 Task 16）、`7005c46`（demo 实测发现的 schema 键缺陷，见下表）、`7830067`（审查遗留第 4～6 项，见第四节）、`4527e9d`（`TableInfo#getConfiguration()` 废弃告警处理，见第四节末）。
 
 **当前测试与构建状态**（2026-12-12 20:53 实跑）：
 
@@ -88,6 +88,17 @@
 
 （另有一项由 demo 实测发现、并已修的缺陷见第三节末——它是真实使用路径上抓到的，不是审查推断。）
 
+### 附：`TableInfo#getConfiguration()` 废弃告警（提交 `4527e9d`）
+
+编译时 `SingleDataSourceMetadataSource.java:114/117` 会有 3 条 `TableInfo 中的 getConfiguration() 已过时` 警告。排查结论：**不是缺陷，无需改行为**，只加 `@SuppressWarnings("deprecation")` 并注明依据。
+
+- 废弃起点是 MP **3.5.3.2**，标注在 `configuration` 字段上（`@Getter` + `@Setter(AccessLevel.NONE)` + `@Deprecated`），Lombok 把注解复制到了生成的 getter 上；javadoc 原文：「初始化阶段可以使用一下,后期尽量避免在容器初始化完成之后再继续调用此方法」。
+- **官方没有替代 API**：`TableInfo` 只有唯一构造器 `TableInfo(Configuration, Class)`，没有 setter，`configuration` 恒由 MP 注入，因此 `resolveDataSource` 里取到的值不会为 null。
+- **MP 自身仍在用**：`TableInfoHelper#initTableInfo` 用 `targetTableInfo.getConfiguration()` 比较 Configuration（多 `SqlSessionFactory` 时重新初始化），`initTableName` 也取 `tableInfo.getConfiguration()`。
+- **调用时点在允许窗口内**：`SchemaValidateRunner#afterSingletonsInstantiated` 执行时 `refresh()` 尚未返回、`ApplicationReadyEvent` 未发，属于「初始化阶段」。
+- 真实隐患（当前不触发）：`TableInfoHelper.TABLE_INFO_CACHE` 是 `static Map<Class<?>, TableInfo>` 全局缓存，同一实体只留最后初始化的那份 `TableInfo`；将来支持多数据源时可能按错误的 DataSource 分组。彻底消除需要改成「自动配置注入 DataSource」的方案，单数据源阶段不值得动。
+- 验证：`mvn -pl mp-schema-validate-starter clean compile -Dmaven.compiler.showDeprecation=true` 警告从 3 条降为 0；`mvn -pl mp-schema-validate-starter test` 仍 129 项全绿。
+
 ## 五、未验证 / 存疑
 
 - **企业微信预警的真实发送路径未验证**：demo 的 `alert.enabled=false` 且 `webhook-url` 留空，实测覆盖的是「不发预警」分支；`WeComAlertSender` 的发送路径只经单测（桩/假服务端）验证，未对真实企业微信机器人发过消息。
@@ -104,7 +115,7 @@ mvn -B -pl mp-schema-validate-starter test -Pintegration   # 137 项（含 3 个
 mvn -B clean install                                       # 全量构建（含 demo fat jar）
 ```
 
-demo 三种行为的复现方式（真 MySQL，`root/root`，端口 18080）：
+demo 三种行为的复现方式（真 MySQL `localhost:3306`，`root/root`；应用自身 HTTP 端口 18080）：
 
 - **预警不阻断**（默认 profile，`fail-fast=false`）：`java -jar mp-schema-validate-demo/target/mp-schema-validate-demo-1.0.0-SNAPSHOT.jar`
   → 记录 3 条问题（`[表不存在] t_ghost` / `[字段缺失] t_order 字段 coupon_code 不存在` / `[类型不匹配] t_order 期望 decimal（BigDecimal），实际 varchar`）+「fail-fast=false，继续启动」+ `Started DemoApplication`。
