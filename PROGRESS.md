@@ -2,7 +2,7 @@
 
 **更新**：2026-12-12
 **分支**：`feat/mp-schema-validate-starter`（仓库根 = 工作目录 `e:\WorkSpace\GitHub\meteor-starter`）
-**状态**：已完成（Task 0～20 全部完成，计划末「完成标准」7 条逐条核对通过）
+**状态**：已完成（Task 0～20 全部完成，计划末「完成标准」7 条逐条核对通过；质量审查 6 项也已全部处理）
 
 ---
 
@@ -42,17 +42,17 @@
 | 19 | `mp-schema-validate-demo`（通过 / 预警不阻断 / 阻断三种行为实测 + fat jar） | `90f9b87` | 3 种行为人工实测 |
 | 20 | README + 全量构建收尾 | `00c22b1` | — |
 
-另有一次修正提交 `48ad5af`（修 Surefire 配置）、`936eb79`（审查遗留第 1～3 项）、`c32d55f`（进度记录到 Task 16）、`7005c46`（demo 实测发现的 schema 键缺陷，见下表）。
+另有一次修正提交 `48ad5af`（修 Surefire 配置）、`936eb79`（审查遗留第 1～3 项）、`c32d55f`（进度记录到 Task 16）、`7005c46`（demo 实测发现的 schema 键缺陷，见下表）、`7830067`（审查遗留第 4～6 项，见第四节）。
 
-**当前测试与构建状态**（都已实跑）：
+**当前测试与构建状态**（2026-12-12 20:53 实跑）：
 
 | 命令 | 结果 |
 |---|---|
-| `mvn -B -pl mp-schema-validate-starter test` | **124 项全绿**（BUILD SUCCESS） |
-| `mvn -B -pl mp-schema-validate-starter test -Pintegration` | **132 项全绿**（含 3 个 IT 类：4 + 3 + 1，全部真跑未跳过；有真 MySQL） |
+| `mvn -B -pl mp-schema-validate-starter test` | **129 项全绿**（BUILD SUCCESS） |
+| `mvn -B -pl mp-schema-validate-starter test -Pintegration` | **137 项全绿**（含 3 个 IT 类：4 + 3 + 1，全部真跑未跳过；本机 MySQL 3306 可用） |
 | `mvn -B clean install` | **BUILD SUCCESS**（三个模块，demo 产出可执行 fat jar） |
 
-未完成：无。仅剩第四节列出的「质量审查遗留第 4～6 项」为可选工序。
+未完成：无。
 
 ## 三、已修掉的坑（都是实测发现，不是推断）
 
@@ -74,13 +74,17 @@
 | demo 日志中文乱码 / 读日志报 not valid UTF-8 | 控制台与重定向文件可能是 GBK 或 UTF-16LE，`Select-String` 用中文模式匹配不到 | 先读字节、按 0 字节占比判 UTF-16LE，再用 UTF-8/GBK 兜底解码；过滤用 ASCII 模式（如 `SchemaValidateException`） |
 | `mvn ... \| Select-String` 的退出码不可信 | 过滤后 pwsh 仍报 `[exit code: 1]`，实际 BUILD SUCCESS、用例全绿 | 判定成败只看 `BUILD SUCCESS/FAILURE` 与 `Tests run:` 行 |
 
-## 四、待办：Task 6 质量审查提出、尚未处理的 3 项
+## 四、Task 6 质量审查的 6 项：已全部处理
 
-质量审查结论为 **With fixes**，共 6 项。前 3 项**已修**（提交 `936eb79`）：夹具挪到独立包并改 `containsExactly`、`@TableName(autoResultMap = true)` 空 value 不再误报、空注册表也调用扫描器。以下 3 项**尚未动手**（均为可选，按原严重度排列）：
+质量审查结论为 **With fixes**，共 6 项，现已全部修完：
 
-4. **扫描器会评估 `@Profile` / `@Conditional`（Important）** —— 用的是 `StandardEnvironment` 而非应用环境。**结论未定**：独立复核时探针包扫描返回 `count=0`（连不带 `@Profile` 的类也没扫到），与审查者描述不符，可能是探针写错了。
-5. **空白包名会扫类路径根（Important）** —— `BasePackageResolver.resolve` 把「非空 list」当显式配置，`base-packages` 里若含空串会原样下传。
-6. **反引号表名绕过匹配（Important）** —— `TableKey.parse` 只在前者含 `.` 时才去反引号。
+前 3 项（提交 `936eb79`）：夹具挪到独立包并改 `containsExactly`、`@TableName(autoResultMap = true)` 空 value 不再误报、空注册表也调用扫描器。
+
+后 3 项（提交 `7830067`，均按 TDD 先写失败测试再改实现）：
+
+4. **扫描器按应用环境求值条件注解** —— `EntityScanner` 新增 `(packages, excludeTables, Environment)` 构造器，`findCandidateComponents` 前 `provider.setEnvironment(environment)`；自动配置注入 `Environment`。回归测试 `profileGatedEntityIsReportedWhenItsProfileIsActive`（RED 时该实体确实被漏报）、`profileGatedEntityIsSkippedWhenItsProfileIsInactive`（反向保证）。原「结论未定」的探针写错了：`StandardEnvironment` 下 `@Profile("prod")` 实体在 prod 激活时会被静默跳过，这就是漏报路径。
+5. **空白包名不再下传** —— `BasePackageResolver.resolve` 过滤 null/空白并 trim；过滤后为空则回退到 `AutoConfigurationPackages`（空串在 Spring 扫描器里等于类路径根）。回归测试 `blankConfiguredEntriesAreDropped`、`allBlankConfiguredEntriesFallBackToAutoConfigurationPackages`。
+6. **单段表名也去反引号** —— `TableKey.parse` 无 `.` 的分支同样走 `unquote`，`@TableName("`t_order`")` 不再匹配失败。回归测试 `singleSegmentBacktickQuotedNameIsUnquoted`（RED 时 `but was: "`t_order`"`）。
 
 （另有一项由 demo 实测发现、并已修的缺陷见第三节末——它是真实使用路径上抓到的，不是审查推断。）
 
@@ -88,15 +92,15 @@
 
 - **企业微信预警的真实发送路径未验证**：demo 的 `alert.enabled=false` 且 `webhook-url` 留空，实测覆盖的是「不发预警」分支；`WeComAlertSender` 的发送路径只经单测（桩/假服务端）验证，未对真实企业微信机器人发过消息。
 - **企业微信 markdown 的精确字节上限**：未真机验证，默认取保守值 2048（spec §8.3、计划末表同此）。
-- **`@Profile` 过滤**：见上第 4 项，结论未定。
+- ~~**`@Profile` 过滤**：结论未定~~ —— 已于 `7830067` 修复并有正反两项回归测试，见第四节第 4 项。
 - 计划中给 subagent 用的 prompt 未写进任何文件，只在会话里。
 - `@AutoConfiguration(after = MybatisPlusAutoConfiguration.class)` 的排序只在单测上下文与 demo 里成立，未在真实多模块宿主应用验证（计划末表已列此风险）。
 
 ## 六、如何继续
 
 ```
-mvn -B -pl mp-schema-validate-starter test                 # 124 项单元测试
-mvn -B -pl mp-schema-validate-starter test -Pintegration   # 132 项（含 3 个 IT 类，需要有真 MySQL）
+mvn -B -pl mp-schema-validate-starter test                 # 129 项单元测试
+mvn -B -pl mp-schema-validate-starter test -Pintegration   # 137 项（含 3 个 IT 类，需要有真 MySQL）
 mvn -B clean install                                       # 全量构建（含 demo fat jar）
 ```
 
@@ -107,4 +111,4 @@ demo 三种行为的复现方式（真 MySQL，`root/root`，端口 18080）：
 - **阻断启动**：`SPRING_PROFILES_ACTIVE=fail`（同命令）→ `SchemaValidateException: Schema 校验未通过，共 3 个问题`，来自 `SchemaValidateRunner.afterSingletonsInstantiated(SchemaValidateRunner.java:79)`，上下文 refresh 取消、Tomcat 未启动、进程 exit=1。
 - **校验通过**：`SPRING_PROFILES_ACTIVE=pass` → 「Schema 校验通过」+ `Started DemoApplication`。
 
-下一步（可选）：处理第四节第 4～6 项；真机验证企业微信字节上限后用实测值调整 `max-bytes-per-message` 默认值。
+下一步（可选）：真机验证企业微信字节上限后用实测值调整 `max-bytes-per-message` 默认值；对真实企业微信机器人跑一次发送路径。
