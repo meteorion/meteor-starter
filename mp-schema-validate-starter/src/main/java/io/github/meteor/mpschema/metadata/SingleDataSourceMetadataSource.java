@@ -109,7 +109,19 @@ public class SingleDataSourceMetadataSource implements SchemaMetadataSource {
         return false;
     }
 
-    /** 从 TableInfo 的 Configuration 链路取数据源归属。 */
+    /**
+     * 从 TableInfo 的 Configuration 链路取数据源归属。
+     *
+     * <p>{@code TableInfo#getConfiguration()} 自 MyBatis-Plus 3.5.3.2 起被标记为
+     * {@code @Deprecated}，但官方没有提供替代 API：{@code configuration} 字段无 setter，
+     * 只能由 {@link TableInfo} 唯一的构造器注入，且 MP 自身在
+     * {@code TableInfoHelper#initTableInfo} 里仍在使用它。
+     *
+     * <p>javadoc 的约定是「初始化阶段可以使用一下，后期尽量避免在容器初始化完成之后再继续
+     * 调用此方法」——本方法只在 {@code afterSingletonsInstantiated()} 期间执行一次，
+     * 此时 {@code refresh()} 尚未返回，属于初始化阶段，落在允许的窗口内。
+     */
+    @SuppressWarnings("deprecation")
     private static DataSource resolveDataSource(TableInfo info) {
         if (info.getConfiguration() == null || info.getConfiguration().getEnvironment() == null) {
             return null;
