@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.core.metadata.TableInfo;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.env.Environment;
 
 import java.util.List;
 import java.util.Set;
@@ -20,15 +21,24 @@ import java.util.stream.Collectors;
  * <p>局限：{@code @TableName} 的 value 留空（例如只写 {@code autoResultMap = true}）时，
  * MP 按类名推导表名，而注解本身只给出空串。此类实体一律视为「可能已注册」而跳过，
  * 不做 mapper-less 上报 —— 代价是漏报，收益是不产生误报。
+ *
+ * <p>条件注解（{@code @Profile} / {@code @Conditional}）按传入的 {@link Environment} 求值；
+ * 传 null 时退回扫描器自带的 {@code StandardEnvironment}（无激活 profile）。
  */
 public class EntityScanner {
 
     private final List<String> basePackages;
     private final List<String> excludeTables;
+    private final Environment environment;
 
     public EntityScanner(List<String> basePackages, List<String> excludeTables) {
+        this(basePackages, excludeTables, null);
+    }
+
+    public EntityScanner(List<String> basePackages, List<String> excludeTables, Environment environment) {
         this.basePackages = basePackages == null ? List.of() : List.copyOf(basePackages);
         this.excludeTables = excludeTables == null ? List.of() : List.copyOf(excludeTables);
+        this.environment = environment;
     }
 
     /** 返回未注册的实体类全名，已排序以保证日志确定性。 */
@@ -52,6 +62,12 @@ public class EntityScanner {
 
         Set<String> result = new TreeSet<>();
         var provider = new ClassPathScanningCandidateComponentProvider(false);
+        if (environment != null) {
+            // 条件注解（@Profile / @Conditional）必须按【本次启动】的环境求值；
+            // 否则扫描器自带的 StandardEnvironment 永远没有激活的 profile，
+            // 真实存在的实体会被静默漏报。
+            provider.setEnvironment(environment);
+        }
         provider.addIncludeFilter((metadataReader, factory) ->
                 metadataReader.getAnnotationMetadata().hasAnnotation(TableName.class.getName()));
 

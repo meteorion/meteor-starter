@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.core.metadata.TableInfo;
 import io.github.meteor.mpschema.fixtures.TableInfoFixtures;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.StandardEnvironment;
 
 import java.util.List;
 
@@ -34,12 +36,18 @@ class EntityScannerTest {
     static class AutoResultMapDefault {
     }
 
+    /** 只在 prod profile 下存在的实体：扫描器必须按【应用环境】判定条件注解。 */
+    @TableName("t_profile_gated")
+    @Profile("prod")
+    static class ProfileGated {
+    }
+
     private static final String PKG = EntityScannerTest.class.getPackageName();
 
     @Test
     void findsTableNameAnnotatedClassesNotInRegistry() {
         TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
-        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of());
+        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of(), new StandardEnvironment());
 
         List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
 
@@ -75,7 +83,7 @@ class EntityScannerTest {
         TableInfo registered = mock(TableInfo.class);
         when(registered.getTableName()).thenReturn("T_REGISTERED");
 
-        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of());
+        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of(), new StandardEnvironment());
 
         List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
 
@@ -91,7 +99,7 @@ class EntityScannerTest {
         assertThat(autoResultMap.getTableName()).isEqualTo("auto_result_map_default");
         TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
 
-        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of());
+        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of(), new StandardEnvironment());
 
         List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered, autoResultMap));
 
@@ -100,8 +108,35 @@ class EntityScannerTest {
     }
 
     @Test
+    void profileGatedEntityIsReportedWhenItsProfileIsActive() {
+        // 回归：扫描器原先把条件注解放在自己 new 的 StandardEnvironment 上求值（永远没有
+        // 激活的 profile），于是「本次启动里真实存在的实体」被漏报成不存在。
+        TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
+        StandardEnvironment environment = new StandardEnvironment();
+        environment.setActiveProfiles("prod");
+
+        List<String> mapperLess = new EntityScanner(List.of(PKG), List.of(), environment)
+                .findMapperLessEntities(List.of(registered));
+
+        assertThat(mapperLess).containsExactly(
+                Excluded.class.getName(), ExcludedToo.class.getName(), Ghost.class.getName(),
+                ProfileGated.class.getName());
+    }
+
+    @Test
+    void profileGatedEntityIsSkippedWhenItsProfileIsInactive() {
+        // 反向保证：profile 未激活时该实体不属于本次启动，不应报成 mapper-less。
+        TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
+
+        List<String> mapperLess = new EntityScanner(List.of(PKG), List.of(), new StandardEnvironment())
+                .findMapperLessEntities(List.of(registered));
+
+        assertThat(mapperLess).doesNotContain(ProfileGated.class.getName());
+    }
+
+    @Test
     void emptyBasePackagesYieldsNothing() {
-        EntityScanner scanner = new EntityScanner(List.of(), List.of());
+        EntityScanner scanner = new EntityScanner(List.of(), List.of(), new StandardEnvironment());
 
         assertThat(scanner.findMapperLessEntities(List.of())).isEmpty();
     }
@@ -109,7 +144,7 @@ class EntityScannerTest {
     @Test
     void scannedResultIsSortedForDeterministicLogs() {
         TableInfo registered = TableInfoFixtures.tableInfo(Registered.class);
-        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of());
+        EntityScanner scanner = new EntityScanner(List.of(PKG), List.of(), new StandardEnvironment());
 
         List<String> mapperLess = scanner.findMapperLessEntities(List.of(registered));
 

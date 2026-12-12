@@ -17,7 +17,7 @@ public record TableKey(String schema, String table) {
         String cleaned = rawTableName.trim();
         int dot = cleaned.indexOf('.');
         if (dot < 0) {
-            return new TableKey(null, cleaned);
+            return new TableKey(null, unquote(cleaned));
         }
         String schema = unquote(cleaned.substring(0, dot).trim());
         String table = unquote(cleaned.substring(dot + 1).trim());

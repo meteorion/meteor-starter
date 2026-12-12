@@ -25,6 +25,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 import org.springframework.web.client.RestClient;
 
 import java.util.List;
@@ -62,9 +63,11 @@ public class SchemaValidateAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public EntityScanner entityScanner(MpSchemaValidateProperties properties,
-                                       ListableBeanFactory beanFactory) {
+                                       ListableBeanFactory beanFactory,
+                                       Environment environment) {
         List<String> packages = BasePackageResolver.resolve(properties.getBasePackages(), beanFactory);
-        return new EntityScanner(packages, properties.getExcludeTables());
+        // 传入应用环境，让扫描器按本次启动的 profile / 条件注解求值
+        return new EntityScanner(packages, properties.getExcludeTables(), environment);
     }
 
     @Bean
